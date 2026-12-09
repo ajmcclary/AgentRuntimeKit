@@ -58,8 +58,12 @@ final class AgentRuntimeKitPublicAPIContractTests: XCTestCase {
 		// data migration for anything that persisted one.
 		XCTAssertEqual(
 			AgentProviderBindingID.allCases.map(\.rawValue),
-			["codex", "claude", "gemini", "openCode", "cursor"]
+			["codex", "claude", "gemini", "openCode", "cursor", "antigravity"]
 		)
+	}
+
+	func testAntigravityDisplayName() {
+		XCTAssertEqual(AgentProviderBindingID.antigravity.displayName, "Antigravity")
 	}
 
 	func testSlashSkillTokenizerLeadingSlashContract() {

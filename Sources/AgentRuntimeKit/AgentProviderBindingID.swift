@@ -6,6 +6,7 @@ public enum AgentProviderBindingID: String, CaseIterable, Hashable, Sendable {
 	case gemini
 	case openCode
 	case cursor
+	case antigravity
 
 	public var displayName: String {
 		switch self {
@@ -19,6 +20,8 @@ public enum AgentProviderBindingID: String, CaseIterable, Hashable, Sendable {
 			return "OpenCode"
 		case .cursor:
 			return "Cursor CLI"
+		case .antigravity:
+			return "Antigravity"
 		}
 	}
 }
