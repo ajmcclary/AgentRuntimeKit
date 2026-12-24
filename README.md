@@ -119,6 +119,48 @@ let state: AgentSessionRunState = .waitingForApproval
 print(state.isActive)                                            // true
 ```
 
+### Saving a transcript and showing its rows
+
+A transcript stores each turn as a request plus the activities that answered it. Every message
+keeps its `id` through encoding, decoding and projection to rows, so two messages with the same
+text stay separate. Give each message its own `sequenceIndex`: rows are sorted by that first,
+then by timestamp.
+
+```swift
+import Foundation
+import AgentRuntimeKit
+
+let request = AgentChatItem.user("Run the tests twice", sequenceIndex: 0)
+let first = AgentChatItem.assistant("Tests passed.", sequenceIndex: 1)
+let second = AgentChatItem.assistant("Tests passed.", sequenceIndex: 2)
+
+let turn = AgentTranscriptTurn(
+    request: AgentTranscriptRequestAnchor(from: request),
+    responseSpans: [
+        AgentTranscriptProviderResponseSpan(
+            lifecycle: .completed,
+            startedAt: request.timestamp,
+            activities: [first, second].map { AgentTranscriptActivity(from: $0) }
+        )
+    ],
+    conclusionActivityID: second.id,
+    terminalState: .completed,
+    startedAt: request.timestamp
+)
+let transcript = AgentTranscript(turns: [turn], nextSequenceIndex: 3)
+
+let data = try JSONEncoder().encode(transcript)
+let restored = try JSONDecoder().decode(AgentTranscript.self, from: data)
+let rows = AgentTranscriptTextExtraction.flattenFullTranscript(restored)
+
+print(rows.map(\.text))   // ["Run the tests twice", "Tests passed.", "Tests passed."]
+print(rows.map(\.id) == [request.id, first.id, second.id])   // true
+print(AgentTranscriptTextExtraction.conclusionActivity(in: restored.turns[0])?.id == second.id)   // true
+```
+
+For tool calls and results, also pass a `toolExecution` to `AgentTranscriptActivity(from:)`. The
+initializer does not copy the item's tool fields.
+
 ## Requirements
 
 - Swift tools 6.0, Swift 6 language mode with strict concurrency.

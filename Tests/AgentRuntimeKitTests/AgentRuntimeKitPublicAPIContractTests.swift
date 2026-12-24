@@ -73,4 +73,88 @@ final class AgentRuntimeKitPublicAPIContractTests: XCTestCase {
 		// A slash that is not the first non-whitespace character never tokenizes.
 		XCTAssertEqual(SlashSkillTokenizer.extractTokens(from: "path /not-a-skill"), [])
 	}
+
+	func testReadmeTranscriptExampleKeepsRepeatedMessagesDistinct() throws {
+		// Mirrors the README "Saving a transcript and showing its rows" example.
+		let request = AgentChatItem.user("Run the tests twice", sequenceIndex: 0)
+		let first = AgentChatItem.assistant("Tests passed.", sequenceIndex: 1)
+		let second = AgentChatItem.assistant("Tests passed.", sequenceIndex: 2)
+
+		let turn = AgentTranscriptTurn(
+			request: AgentTranscriptRequestAnchor(from: request),
+			responseSpans: [
+				AgentTranscriptProviderResponseSpan(
+					lifecycle: .completed,
+					startedAt: request.timestamp,
+					activities: [first, second].map { AgentTranscriptActivity(from: $0) }
+				)
+			],
+			conclusionActivityID: second.id,
+			terminalState: .completed,
+			startedAt: request.timestamp
+		)
+		let transcript = AgentTranscript(turns: [turn], nextSequenceIndex: 3)
+
+		let data = try JSONEncoder().encode(transcript)
+		let restored = try JSONDecoder().decode(AgentTranscript.self, from: data)
+		let rows = AgentTranscriptTextExtraction.flattenFullTranscript(restored)
+
+		XCTAssertEqual(rows.map(\.text), ["Run the tests twice", "Tests passed.", "Tests passed."])
+		XCTAssertEqual(rows.map(\.id), [request.id, first.id, second.id])
+		XCTAssertEqual(Set(rows.map(\.id)).count, 3)
+		XCTAssertEqual(
+			AgentTranscriptTextExtraction.conclusionActivity(in: restored.turns[0])?.id,
+			second.id
+		)
+	}
+
+	func testFlattenedRowsFollowSequenceThenTimestampAcrossSpansAfterRoundTrip() throws {
+		// Storage order is deliberately the reverse of display order. The repeated
+		// messages share a sequence index, so only the timestamp separates them.
+		func item(_ suffix: Int, _ kind: AgentChatItemKind, _ text: String, at seconds: Double, sequence: Int) -> AgentChatItem {
+			AgentChatItem(
+				id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(suffix)")!,
+				timestamp: Date(timeIntervalSinceReferenceDate: seconds),
+				kind: kind,
+				text: text,
+				sequenceIndex: sequence
+			)
+		}
+		let request = item(1, .user, "check", at: 30, sequence: 0)
+		let earlier = item(2, .assistant, "Done.", at: 10, sequence: 1)
+		let later = item(3, .assistant, "Done.", at: 20, sequence: 1)
+		let last = item(4, .assistant, "Finished.", at: 5, sequence: 2)
+
+		func span(_ items: [AgentChatItem]) -> AgentTranscriptProviderResponseSpan {
+			AgentTranscriptProviderResponseSpan(
+				startedAt: Date(timeIntervalSinceReferenceDate: 0),
+				activities: items.map { AgentTranscriptActivity(from: $0) }
+			)
+		}
+		let turn = AgentTranscriptTurn(
+			request: AgentTranscriptRequestAnchor(from: request),
+			responseSpans: [span([last, later]), span([earlier])],
+			conclusionActivityID: earlier.id,
+			startedAt: Date(timeIntervalSinceReferenceDate: 0)
+		)
+
+		let data = try JSONEncoder().encode(AgentTranscript(turns: [turn], nextSequenceIndex: 3))
+		let restored = try JSONDecoder().decode(AgentTranscript.self, from: data)
+
+		// Whole-item equality also proves no field changed on the way through.
+		XCTAssertEqual(
+			AgentTranscriptTextExtraction.flattenFullTranscript(restored),
+			[request, earlier, later, last]
+		)
+		// The array on disk keeps its stored order; only the projection sorts.
+		XCTAssertEqual(
+			restored.turns[0].responseSpans.map { $0.activities.map(\.id) },
+			[[last.id, later.id], [earlier.id]]
+		)
+		// The conclusion resolves by ID even though its twin has identical text.
+		XCTAssertEqual(
+			AgentTranscriptTextExtraction.conclusionActivity(in: restored.turns[0])?.id,
+			earlier.id
+		)
+	}
 }
