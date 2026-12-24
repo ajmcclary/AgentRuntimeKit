@@ -3,18 +3,31 @@ import Foundation
 // MARK: - Agent Chat Item Types
 
 /// The type/category of an agent chat item
+///
+/// Raw values are persisted; decoding an unknown value throws.
 public enum AgentChatItemKind: String, Codable, Sendable {
+	/// A message from the user.
 	case user
+	/// A message from the agent.
 	case assistant
+	/// Agent text for inline presentation. Text helpers treat it like ``assistant``.
 	case assistantInline
+	/// A tool request. Its result is a separate row.
 	case toolCall
+	/// A tool's result, matched to its call by `toolInvocationID`.
 	case toolResult
+	/// A host or system message.
 	case system
+	/// An error shown in the transcript.
 	case error
+	/// Reasoning shown as its own row, unlike ``AgentChatItem/reasoning``.
 	case thinking
 }
 
+/// Decides whether text would show anything on screen.
 public enum AgentDisplayableText {
+	/// Returns `false` for empty text and for text made only of whitespace, control characters or
+	/// invisible formatting characters. Use it to avoid rendering a blank message bubble.
 	public static func hasDisplayableBody(_ text: String) -> Bool {
 		text.unicodeScalars.contains { scalar in
 			isDisplayableScalar(scalar)
@@ -82,8 +95,14 @@ public struct AgentCodexGoalModeMetadata: Codable, Sendable, Equatable {
 // MARK: - Agent Chat Item
 
 /// A single item in an agent chat transcript (user message, assistant message, tool call, etc.)
+///
+/// Items are the flat, display-side form. ``AgentTranscript`` stores the same messages grouped
+/// into turns, and projecting it yields items with the same IDs.
 public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
+	/// Row identity. Create the item once and mutate its text while streaming; a new item gets a new
+	/// ID and appears as a different message. Equality compares every field, including `id`.
 	public let id: UUID
+	/// When the item was created. Breaks ties between equal ``sequenceIndex`` values.
 	public let timestamp: Date
 	public var kind: AgentChatItemKind
 
@@ -98,15 +117,20 @@ public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
 
 	/// Tool metadata (for toolCall/toolResult kinds)
 	public var toolName: String?
+	/// Shared by a tool call and its result, which keep separate ``id`` values.
 	public var toolInvocationID: UUID?
 	public var toolArgsJSON: String?   // JSON string of tool arguments
 	public var toolResultJSON: String? // Tool execution result JSON (for toolResult kind)
+	/// `nil` means the provider reported no flag, not that the tool succeeded.
 	public var toolIsError: Bool?
 
 	/// Optional reasoning text (for models with extended thinking)
 	public var reasoning: String?
 
 	/// Sequence index for ordering within a session
+	///
+	/// Defaults to 0 and is never assigned automatically. Pass a distinct value for each item;
+	/// ``AgentTranscript/nextSequenceIndex`` is the place to track the next one.
 	public var sequenceIndex: Int
 
 	/// Whether this item is still being streamed (for partial updates)
@@ -159,6 +183,7 @@ public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
 		self.isLocalControlPlaneEcho = isLocalControlPlaneEcho
 	}
 
+	/// Whether this is an assistant item with text that would show on screen.
 	public var hasDisplayableAssistantBody: Bool {
 		guard kind == .assistant || kind == .assistantInline else { return false }
 		return AgentDisplayableText.hasDisplayableBody(text)
@@ -172,6 +197,8 @@ public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
 		case reasoning, sequenceIndex, isStreaming, workflow, codexGoalMode, isLocalControlPlaneEcho
 	}
 
+	/// Requires `id`, `timestamp`, `kind`, `text` and `sequenceIndex`. Other missing keys take the
+	/// defaults of the memberwise initializer.
 	public init(from decoder: Decoder) throws {
 		let c = try decoder.container(keyedBy: CodingKeys.self)
 		id = try c.decode(UUID.self, forKey: .id)
@@ -195,34 +222,43 @@ public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
 
 	// MARK: - Factory Methods
 
+	/// Creates a user message. Each call creates a new ID and timestamp, even for identical text.
 	public static func user(_ text: String, attachments: [AgentImageAttachment] = [], taggedFileAttachments: [AgentTaggedFileAttachment] = [], sequenceIndex: Int = 0, workflow: AgentWorkflowDefinition? = nil, codexGoalMode: AgentCodexGoalModeMetadata? = nil, isLocalControlPlaneEcho: Bool = false) -> AgentChatItem {
 		AgentChatItem(kind: .user, text: text, attachments: attachments, taggedFileAttachments: taggedFileAttachments, sequenceIndex: sequenceIndex, workflow: workflow, codexGoalMode: codexGoalMode, isLocalControlPlaneEcho: isLocalControlPlaneEcho)
 	}
 
+	/// Creates an assistant message. Each call creates a new ID and timestamp, even for identical text.
 	public static func assistant(_ text: String, reasoning: String? = nil, sequenceIndex: Int = 0, isStreaming: Bool = false) -> AgentChatItem {
 		AgentChatItem(kind: .assistant, text: text, reasoning: reasoning, sequenceIndex: sequenceIndex, isStreaming: isStreaming)
 	}
 
+	/// Creates an inline assistant message. Each call creates a new ID and timestamp, even for identical text.
 	public static func assistantInline(_ text: String, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .assistantInline, text: text, sequenceIndex: sequenceIndex)
 	}
 
+	/// Creates a tool-call row with generated text naming the tool. Pass the same `invocationID` to
+	/// ``toolResult(name:invocationID:resultJSON:isError:sequenceIndex:)`` to pair them.
 	public static func toolCall(name: String, invocationID: UUID? = nil, argsJSON: String?, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .toolCall, text: "Using tool: \(name)", toolName: name, toolInvocationID: invocationID, toolArgsJSON: argsJSON, sequenceIndex: sequenceIndex)
 	}
 
+	/// Creates a tool-result row. `resultJSON` is used for both ``text`` and ``toolResultJSON``.
 	public static func toolResult(name: String, invocationID: UUID? = nil, resultJSON: String, isError: Bool? = nil, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .toolResult, text: resultJSON, toolName: name, toolInvocationID: invocationID, toolResultJSON: resultJSON, toolIsError: isError, sequenceIndex: sequenceIndex)
 	}
 
+	/// Creates a system message. Each call creates a new ID and timestamp, even for identical text.
 	public static func system(_ text: String, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .system, text: text, sequenceIndex: sequenceIndex)
 	}
 
+	/// Creates an error row. Each call creates a new ID and timestamp, even for identical text.
 	public static func error(_ text: String, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .error, text: text, sequenceIndex: sequenceIndex)
 	}
 
+	/// Creates a reasoning row. Each call creates a new ID and timestamp, even for identical text.
 	public static func thinking(_ text: String, sequenceIndex: Int = 0) -> AgentChatItem {
 		AgentChatItem(kind: .thinking, text: text, sequenceIndex: sequenceIndex)
 	}
@@ -231,7 +267,11 @@ public struct AgentChatItem: Codable, Identifiable, Sendable, Equatable {
 // MARK: - Persistence Model
 
 /// Persisted version of AgentChatItem for storage
+///
+/// It has no streaming flag, so save settled items, and it adds ``toolResultStatus``. This package does not convert between the two types; a host that does
+/// should carry over `id`, `timestamp` and `sequenceIndex` unchanged.
 public struct AgentChatItemPersist: Codable, Identifiable, Sendable, Equatable {
+	/// The live item's ID.
 	public let id: UUID
 	public let timestamp: Date
 	public var kind: AgentChatItemKind
@@ -243,6 +283,7 @@ public struct AgentChatItemPersist: Codable, Identifiable, Sendable, Equatable {
 	public var toolArgsJSON: String?
 	public var toolResultJSON: String?
 	public var toolIsError: Bool?
+	/// Host-defined status text for the result; `nil` when absent. Not interpreted here.
 	public var toolResultStatus: String?
 	public var reasoning: String?
 	public var sequenceIndex: Int
@@ -317,6 +358,8 @@ public struct AgentChatItemPersist: Codable, Identifiable, Sendable, Equatable {
 		case isLocalControlPlaneEcho
 	}
 
+	/// Requires `id`, `timestamp`, `kind`, `text` and `sequenceIndex`. Missing arrays decode as empty,
+	/// a missing echo flag as `false`, and other missing keys as `nil`.
 	public init(from decoder: Decoder) throws {
 		let container = try decoder.container(keyedBy: CodingKeys.self)
 		id = try container.decode(UUID.self, forKey: .id)
